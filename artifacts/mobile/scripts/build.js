@@ -57,6 +57,10 @@ function stripProtocol(domain) {
 }
 
 function getDeploymentDomain() {
+  if (process.env.EXPO_PUBLIC_DOMAIN) {
+    return stripProtocol(process.env.EXPO_PUBLIC_DOMAIN);
+  }
+
   if (process.env.REPLIT_INTERNAL_APP_DOMAIN) {
     return stripProtocol(process.env.REPLIT_INTERNAL_APP_DOMAIN);
   }
@@ -65,12 +69,8 @@ function getDeploymentDomain() {
     return stripProtocol(process.env.REPLIT_DEV_DOMAIN);
   }
 
-  if (process.env.EXPO_PUBLIC_DOMAIN) {
-    return stripProtocol(process.env.EXPO_PUBLIC_DOMAIN);
-  }
-
   console.error(
-    'ERROR: No deployment domain found. Set REPLIT_INTERNAL_APP_DOMAIN, REPLIT_DEV_DOMAIN, or EXPO_PUBLIC_DOMAIN',
+    'ERROR: No deployment domain found. Set EXPO_PUBLIC_DOMAIN or a Replit preview domain.',
   );
   process.exit(1);
 }
@@ -140,7 +140,7 @@ async function startMetro(expoPublicDomain, expoPublicReplId) {
   console.log(`Setting EXPO_PUBLIC_DOMAIN=${expoPublicDomain}`);
   const webDomain = process.env.EXPO_PUBLIC_WEB_DOMAIN
     ? stripProtocol(process.env.EXPO_PUBLIC_WEB_DOMAIN)
-    : 'n-orcamento.replit.app';
+    : 'norcamento-1.onrender.com';
   const configuredClerkProxyUrl =
     process.env.EXPO_PUBLIC_CLERK_PROXY_URL ||
     process.env.CLERK_PROXY_URL ||

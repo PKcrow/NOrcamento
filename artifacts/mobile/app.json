@@ -2,7 +2,7 @@
   "expo": {
     "name": "Gestão de Autônomos",
     "slug": "gestao-de-autonomos",
-    "version": "1.0.21",
+    "version": "1.0.25",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "gestaoautonomos",
@@ -14,11 +14,12 @@
       "backgroundColor": "#1e293b"
     },
     "ios": {
-      "supportsTablet": false
+      "supportsTablet": false,
+      "bundleIdentifier": "com.gestaoautonomos"
     },
     "android": {
       "package": "com.gestaoautonomos",
-      "versionCode": 21,
+      "versionCode": 25,
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/icon.png",
         "backgroundColor": "#1e293b"
@@ -31,10 +32,19 @@
       [
         "expo-router",
         {
-          "origin": "https://replit.com/"
+          "origin": "https://norcamento-1.onrender.com/"
         }
       ],
       "expo-font",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableProguardInReleaseBuilds": true
+          }
+        }
+      ],
+      "./plugins/with-android-minify",
       "expo-web-browser",
       [
         "expo-notifications",

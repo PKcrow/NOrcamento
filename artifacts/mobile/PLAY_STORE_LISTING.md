@@ -6,7 +6,7 @@
 - **Pacote Android:** `com.gestaoautonomos`
 - **Próxima versão:** 1.0.18 (versionCode 18)
 - **E-mail de suporte:** giancarlo.macedo.espindola@gmail.com
-- **Política de privacidade:** https://n-orcamento.replit.app/politica-de-privacidade
+- **Política de privacidade:** https://norcamento-1.onrender.com/politica-de-privacidade
 
 ## Descrição curta
 

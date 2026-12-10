@@ -14,9 +14,9 @@
       "distribution": "store",
       "environment": "production",
       "env": {
-        "EXPO_PUBLIC_DOMAIN": "n-orcamento.replit.app",
-        "EXPO_PUBLIC_WEB_DOMAIN": "n-orcamento.replit.app",
-        "EXPO_PUBLIC_CLERK_PROXY_URL": "https://n-orcamento.replit.app/api/__clerk"
+        "EXPO_PUBLIC_DOMAIN": "norcamento.onrender.com",
+        "EXPO_PUBLIC_WEB_DOMAIN": "norcamento-1.onrender.com",
+        "EXPO_PUBLIC_CLERK_PROXY_URL": "https://norcamento.onrender.com/api/__clerk"
       },
       "android": {
         "buildType": "app-bundle",
