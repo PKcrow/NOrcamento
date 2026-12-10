@@ -1,5 +1,5 @@
-import { useState, useMemo, useEffect } from "react";
-import { useListClients, useListProducts, useListServiceTemplates, useCreateQuote, useGetQuote, useUpdateQuote, useCreateClient, getGetQuoteQueryKey, getGetDashboardSummaryQueryKey, getListClientsQueryKey } from "@workspace/api-client-react";
+import { useState, useMemo, useEffect, useRef } from "react";
+import { useListClients, useListProducts, useListServiceTemplates, useCreateQuote, useGetQuote, useUpdateQuote, useCreateClient, getGetQuoteQueryKey, getGetDashboardSummaryQueryKey, getListClientsQueryKey, getListQuotesQueryKey } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
@@ -28,8 +28,13 @@ export function QuoteForm({ id }: QuoteFormProps) {
   const initialClientId = searchParams.get('client');
   const initialTemplateId = searchParams.get('modelo');
   const queryId = searchParams.get('id');
+  const [resumedDraftId] = useState(() => {
+    const draftId = new URLSearchParams(window.location.hash.slice(1)).get("rascunho");
+    const parsedId = draftId ? Number(draftId) : undefined;
+    return parsedId && Number.isInteger(parsedId) && parsedId > 0 ? parsedId : undefined;
+  });
   const duplicateQueryId = searchParams.get('duplicar');
-  const parsedQueryId = queryId ? Number(queryId) : undefined;
+  const parsedQueryId = queryId ? Number(queryId) : resumedDraftId;
   const parsedDuplicateId = duplicateQueryId ? Number(duplicateQueryId) : undefined;
   const isDuplicating =
     parsedDuplicateId !== undefined &&
@@ -59,6 +64,10 @@ export function QuoteForm({ id }: QuoteFormProps) {
   const createClientMutation = useCreateClient();
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const draftQuoteIdRef = useRef<number | undefined>(quoteId);
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
 
   const [clientOpen, setClientOpen] = useState(false);
   const [isQuickCreateOpen, setIsQuickCreateOpen] = useState(false);
@@ -151,12 +160,27 @@ export function QuoteForm({ id }: QuoteFormProps) {
     const newItems = [...items];
     newItems[index] = { ...newItems[index], [field]: value };
     
-    // If selecting a product, auto-fill description and price
+    // Selecting a saved catalog item fills its description and price.
     if (field === 'productId' && value !== null && products) {
       const product = products.find(p => p.id === Number(value));
       if (product) {
         newItems[index].description = product.name;
         newItems[index].unitPrice = product.price;
+      }
+    }
+
+    // Choosing an exact autocomplete suggestion links it to the catalog item.
+    if (field === "description" && products) {
+      const matchingProduct = products.find(
+        (product) =>
+          product.name.trim().toLocaleLowerCase() ===
+          String(value).trim().toLocaleLowerCase(),
+      );
+      if (matchingProduct) {
+        newItems[index].productId = matchingProduct.id;
+        newItems[index].unitPrice = matchingProduct.price;
+      } else if (newItems[index].productId !== null) {
+        newItems[index].productId = null;
       }
     }
     
@@ -165,6 +189,7 @@ export function QuoteForm({ id }: QuoteFormProps) {
 
   const handleQuickCreate = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    const form = e.currentTarget;
     const fd = new FormData(e.currentTarget);
     const name = (fd.get("name") as string).trim();
     const email = (fd.get("email") as string).trim();
@@ -177,6 +202,7 @@ export function QuoteForm({ id }: QuoteFormProps) {
           queryClient.invalidateQueries({ queryKey: getListClientsQueryKey() });
           setClientId(newClient.id.toString());
           setIsQuickCreateOpen(false);
+          form.reset();
           toast({ title: `Cliente "${newClient.name}" criado e selecionado.` });
         },
         onError: () => {
@@ -186,20 +212,19 @@ export function QuoteForm({ id }: QuoteFormProps) {
     );
   };
 
-  const handleSave = () => {
+  const getPayload = () => {
     if (!clientId) {
       toast({ title: "Selecione um cliente.", variant: "destructive" });
-      return;
+      return null;
     }
-    
-    // Validate items
+
     const validItems = items.filter(i => i.description.trim() !== "");
     if (validItems.length === 0) {
       toast({ title: "Adicione pelo menos um item válido.", variant: "destructive" });
-      return;
+      return null;
     }
 
-    const payload = {
+    return {
       clientId: Number(clientId),
       notes: notes || undefined,
       laborCost,
@@ -212,25 +237,100 @@ export function QuoteForm({ id }: QuoteFormProps) {
         unitPrice: i.unitPrice
       }))
     };
-
-    if (quoteId) {
-      updateMutation.mutate({ id: quoteId, data: payload }, {
-        onSuccess: () => {
-          queryClient.invalidateQueries({ queryKey: getGetDashboardSummaryQueryKey() });
-          toast({ title: "Orçamento atualizado." });
-          setLocation(`/orcamentos/${quoteId}`);
-        }
-      });
-    } else {
-      createMutation.mutate({ data: payload }, {
-        onSuccess: (data) => {
-          queryClient.invalidateQueries({ queryKey: getGetDashboardSummaryQueryKey() });
-          toast({ title: "Orçamento criado com sucesso!" });
-          setLocation(`/orcamentos/${data.id}`);
-        }
-      });
-    }
   };
+
+  const persistDraft = (payload: NonNullable<ReturnType<typeof getPayload>>) => {
+    const operation = saveQueueRef.current.then(async () => {
+      const currentId = draftQuoteIdRef.current;
+      const savedQuote = currentId
+        ? await updateMutation.mutateAsync({ id: currentId, data: payload })
+        : await createMutation.mutateAsync({ data: payload });
+
+      if (!currentId) {
+        draftQuoteIdRef.current = savedQuote.id;
+        const url = new URL(window.location.href);
+        url.searchParams.delete("duplicar");
+        url.searchParams.delete("client");
+        url.searchParams.delete("modelo");
+        url.hash = `rascunho=${savedQuote.id}`;
+        window.history.replaceState({}, "", url);
+      }
+
+      queryClient.invalidateQueries({ queryKey: getGetDashboardSummaryQueryKey() });
+      queryClient.invalidateQueries({ queryKey: getListQuotesQueryKey() });
+      return savedQuote;
+    });
+    saveQueueRef.current = operation.then(() => undefined, () => undefined);
+    return operation;
+  };
+
+  const handleSave = () => {
+    if (autosaveTimerRef.current) {
+      clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+    const payload = getPayload();
+    if (!payload) return;
+
+    setSaveState("saving");
+    void persistDraft(payload).then((savedQuote) => {
+      setSaveState("saved");
+      queryClient.invalidateQueries({ queryKey: getGetQuoteQueryKey(savedQuote.id) });
+      toast({ title: draftQuoteIdRef.current === quoteId ? "Orçamento atualizado." : "Orçamento criado com sucesso!" });
+      setLocation(`/orcamentos/${savedQuote.id}`);
+    }).catch(() => {
+      setSaveState("error");
+      toast({ title: "Erro ao salvar orçamento.", variant: "destructive" });
+    });
+  };
+
+  useEffect(() => {
+    if (sourceQuoteId !== undefined && (isLoadingQuote || !existingQuote)) return;
+    const payload = clientId && items.some((item) => item.description.trim())
+      ? {
+          clientId: Number(clientId),
+          notes: notes || undefined,
+          laborCost,
+          serviceScopeEnabled,
+          serviceDescription: serviceScopeEnabled ? serviceDescription.trim() || null : null,
+          items: items
+            .filter((item) => item.description.trim())
+            .map(({ productId, description, quantity, unitPrice }) => ({
+              productId,
+              description: description.trim(),
+              quantity,
+              unitPrice,
+            })),
+        }
+      : null;
+    if (!payload) return;
+
+    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+    setSaveState("idle");
+    autosaveTimerRef.current = setTimeout(() => {
+      setSaveState("saving");
+      void persistDraft(payload)
+        .then(() => setSaveState("saved"))
+        .catch(() => setSaveState("error"));
+    }, 700);
+
+    return () => {
+      if (autosaveTimerRef.current) {
+        clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = null;
+      }
+    };
+  }, [
+    clientId,
+    items,
+    notes,
+    laborCost,
+    serviceScopeEnabled,
+    serviceDescription,
+    sourceQuoteId,
+    isLoadingQuote,
+    existingQuote,
+  ]);
 
   if (sourceQuoteId !== undefined && isLoadingQuote) {
     return <div className="p-8 text-center">Carregando orçamento...</div>;
@@ -240,7 +340,7 @@ export function QuoteForm({ id }: QuoteFormProps) {
     return <div className="p-8 text-center">Orçamento de origem não encontrado.</div>;
   }
 
-  const isPending = createMutation.isPending || updateMutation.isPending;
+  const isPending = createMutation.isPending || updateMutation.isPending || saveState === "saving";
 
   return (
     <div className="space-y-6 max-w-4xl mx-auto pb-24">
@@ -287,19 +387,18 @@ export function QuoteForm({ id }: QuoteFormProps) {
                     <CommandList>
                       <CommandEmpty>Nenhum cliente encontrado.</CommandEmpty>
                       <CommandGroup>
-                        {/* Criar novo — sempre primeiro */}
                         <CommandItem
-                          value="__new__"
+                          value="Criar novo cliente"
+                          forceMount
                           onSelect={() => {
                             setClientOpen(false);
                             setIsQuickCreateOpen(true);
                           }}
-                          className="text-primary font-medium gap-2"
+                          className="gap-2 font-medium text-primary"
                         >
                           <UserPlus className="h-4 w-4" />
                           Criar novo cliente
                         </CommandItem>
-                        {/* Lista de clientes existentes */}
                         {clients?.map(c => (
                           <CommandItem
                             key={c.id}
@@ -444,32 +543,28 @@ export function QuoteForm({ id }: QuoteFormProps) {
             {items.map((item, index) => (
               <div key={item.localId} className="flex flex-col sm:flex-row gap-4 p-4 border rounded-lg bg-gray-50/50">
                 <div className="flex-1 space-y-4">
-                  <div className="grid sm:grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <Label className="text-xs text-gray-500 uppercase">Preencher do Catálogo</Label>
-                      <Select 
-                        value={item.productId?.toString() || "none"} 
-                        onValueChange={(v) => handleItemChange(index, "productId", v === "none" ? null : Number(v))}
-                      >
-                        <SelectTrigger className="bg-white">
-                          <SelectValue placeholder="Item livre (sem catálogo)" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="none">Item livre</SelectItem>
-                          {products?.map(p => (
-                            <SelectItem key={p.id} value={p.id.toString()}>{p.name} - {formatCurrency(p.price)}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
+                  <div className="grid gap-4">
                     <div className="space-y-2">
                       <Label className="text-xs text-gray-500 uppercase">Descrição do Item *</Label>
                       <Input 
+                        list={`quote-products-${item.localId}`}
                         value={item.description} 
                         onChange={(e) => handleItemChange(index, "description", e.target.value)} 
                         className="bg-white"
-                        placeholder="Ex: Serviço de Instalação"
+                        placeholder="Digite para buscar ou descreva um item novo"
                       />
+                      <datalist id={`quote-products-${item.localId}`}>
+                        {products?.map((product) => (
+                          <option
+                            key={product.id}
+                            value={product.name}
+                            label={formatCurrency(product.price)}
+                          />
+                        ))}
+                      </datalist>
+                      <p className="text-xs text-gray-500">
+                        Sugestões do seu cadastro de itens; ao escolher uma, o preço será preenchido.
+                      </p>
                     </div>
                   </div>
                   
@@ -566,6 +661,13 @@ export function QuoteForm({ id }: QuoteFormProps) {
 
       <div className="fixed bottom-0 left-0 right-0 md:left-64 p-4 bg-white border-t flex justify-end shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)] z-10">
         <div className="flex gap-4 w-full max-w-4xl mx-auto justify-end">
+          <div className="mr-auto flex items-center text-sm text-gray-500" role="status" aria-live="polite">
+            {saveState === "idle" && clientId && items.some((item) => item.description.trim()) && "Alterações serão salvas automaticamente"}
+            {saveState === "idle" && (!clientId || !items.some((item) => item.description.trim())) && "O rascunho será salvo após selecionar o cliente e preencher um item"}
+            {saveState === "saving" && "Salvando rascunho…"}
+            {saveState === "saved" && "Rascunho salvo automaticamente"}
+            {saveState === "error" && "Não foi possível salvar automaticamente"}
+          </div>
           <Button variant="outline" onClick={() => window.history.back()} disabled={isPending}>Cancelar</Button>
           <Button onClick={handleSave} disabled={isPending} className="gap-2 px-8">
             <Save className="w-4 h-4" /> {isPending ? 'Salvando...' : 'Salvar Orçamento'}
